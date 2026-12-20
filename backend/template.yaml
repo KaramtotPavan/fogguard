@@ -1,0 +1,187 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FogGuard - Automated Winter Highway Pileup & Convoy Co-Pilot
+  Serverless backend with API Gateway, AWS Lambda, DynamoDB (TTL), EventBridge, and Amazon SNS.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 10
+    MemorySize: 256
+    Environment:
+      Variables:
+        STORAGE_MODE: dynamodb
+        VEHICLES_TABLE: !Ref FogGuardVehiclesTable
+        HAZARDS_TABLE: !Ref FogGuardHazardsTable
+        SOS_TOPIC_ARN: !Ref FogGuardSOSTopic
+
+Resources:
+  FogGuardApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+  FogGuardVehiclesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fogguard-vehicles
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: corridorId
+          AttributeType: S
+        - AttributeName: vehicleId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: corridorId
+          KeyType: HASH
+        - AttributeName: vehicleId
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  FogGuardHazardsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fogguard-hazards
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: corridorId
+          AttributeType: S
+        - AttributeName: hazardId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: corridorId
+          KeyType: HASH
+        - AttributeName: hazardId
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  FogGuardSOSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: fogguard-sos-alerts
+
+  RouteVisibilityFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/routeVisibility.handler
+      Events:
+        GetRouteVisibility:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogGuardApi
+            Path: /route-visibility
+            Method: GET
+
+  TelemetryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/telemetry.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardVehiclesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardHazardsTable
+      Events:
+        PostTelemetry:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogGuardApi
+            Path: /telemetry
+            Method: POST
+
+  CorridorStatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/corridorStatus.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref FogGuardVehiclesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref FogGuardHazardsTable
+      Events:
+        GetCorridorStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogGuardApi
+            Path: /corridor-status
+            Method: GET
+
+  ReportHazardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/reportHazard.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardHazardsTable
+      Events:
+        PostReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogGuardApi
+            Path: /report
+            Method: POST
+
+  SosAlertFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/sosAlert.handler
+      Policies:
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt FogGuardSOSTopic.TopicName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardHazardsTable
+      Events:
+        PostSos:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogGuardApi
+            Path: /sos
+            Method: POST
+
+  ResetCorridorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/resetCorridor.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardVehiclesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardHazardsTable
+      Events:
+        PostReset:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogGuardApi
+            Path: /reset
+            Method: POST
+
+  CorridorMonitorSchedule:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handlers/routeVisibility.scheduledRefresh
+      Events:
+        HourlyCorridorCheck:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 hour)
+
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API endpoint URL
+    Value: !Sub "https://${FogGuardApi}.execute-api.${AWS::Region}.amazonaws.com"
+  SOSTopicArn:
+    Description: SNS Topic ARN for emergency SOS alerts
+    Value: !Ref FogGuardSOSTopic
