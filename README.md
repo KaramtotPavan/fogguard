@@ -49,3 +49,7 @@ Open `http://localhost:5173`, go to **2-Car Pileup Demo**, and click **"Simulate
 - Weather & Visibility Data: [Open-Meteo API](https://open-meteo.com/)
 - Frontend Icons: `lucide-react`
 - AI Coding Assistant: Used during initial project scaffolding and test setup (reviewed and customized by Team HackNova).
+
+## Team HackNova
+- *Karamtot Pavan* — [@KaramtotPavan](https://github.com/KaramtotPavan)
+- *Boda Baba* — [@babanayak2143-ux](https://github.com/babanayak2143-ux)
